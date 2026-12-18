@@ -1,3 +1,169 @@
+# VARDO
+
+<div align="center">
+
+**Fact-graph expedition console** — a polished, sandboxed, approval-gated front end for the Cairn engine.
+
+`vardo` · `vardo demo` · `vardo go <origin> "<goal>"`
+
+</div>
+
+---
+
+# ⚠️ WARNING — AUTHORIZED USE ONLY
+
+> **VARDO is intended exclusively for authorized security testing on systems you own or have explicit written permission to test.**
+> Unauthorized scanning, probing, exploitation, or access may be illegal and may cause damage. You are solely responsible for obtaining authorization and complying with applicable law. The authors accept no liability for misuse or damage. **Do not use VARDO against any system you do not own or have written permission to test.**
+
+---
+
+## What VARDO is
+
+VARDO wraps the original **Cairn** fact-graph engine (server + dispatcher + worker + Claude Code/DeepSeek worker loop) in an original terminal console:
+
+- **Expedition console UI** — angular double-line panels, ember / indigo / jade / lavender palette, progress rail:
+  `◉ SCOPE ━━ ◉ OBJECTIVE ━━ ◉ APPROVAL ━━ ◉ RUN ━━ ◉ DISCOVERY`
+- **Step-by-step approval** — target → objective → launch checklist → `Arm VARDO? [y/N]`. Nothing runs, no request is sent, and no engine starts before you approve. Denial sends nothing.
+- **6 sample objectives** plus custom objective and preview:
+  1. **Flag capture** — find a hosted flag and record the exact `FLAG{...}` value
+  2. **Surface map** — map pages, forms and hidden endpoints with URL + HTTP status
+  3. **Admin panel** — identify the admin URL path and required HTTP method
+  4. **Weak login** — test login for weak/default credentials and record valid accounts
+  5. **Exposed files** — find exposed config/backup files with URLs + status
+  6. **Tech stack** — enumerate server/framework/client tech with header evidence
+- **Live expedition view** — telemetry strip, animated spinner, **Route Map** (`origin ━━▶ fact ━━▶ goal`), active-intent indicator, **Fact Stream** of newest facts from the real engine API.
+- **Result dashboard** — `GOAL REACHED` verdict, color-coded fact graph, highlighted `FLAG{...}`, saved to `/opt/Cairn/work/last-result.json` for **Last Discovery**.
+- **System view** — engine, worker, sandbox, key/config status and saved result location.
+- **Same engine functions** — server, dispatcher, fact/intent/hint graph, scheduler, workers, prompts and API are unchanged from upstream Cairn. The console only adds a UI and convenience commands around them.
+
+---
+
+## Requirements
+
+- Linux / Kali chroot (Android NetHunter chroot supported; see Sandbox below)
+- Python ≥ 3.12 and `uv` (https://docs.astral.sh/uv/)
+- Node.js/npm + Claude Code CLI (`npm install -g @anthropic-ai/claude-code`), for the default `local-claude-deepseek` worker
+- A DeepSeek API key (Anthropic-compatible endpoint)
+- Optional: `bubblewrap` (`bwrap`) — preferred sandbox; automatically falls back to a safe chroot sandbox when the kernel rejects bwrap namespaces (common on Android kernels)
+
+## Setup
+
+```bash
+git clone https://github.com/elb1982az-del/VARDO.git /opt/Cairn
+cd /opt/Cairn
+
+# Python environment for the Cairn engine
+uv sync --project cairn
+
+# Install the VARDO launcher (vardo + cairn backend commands)
+./bin/install.sh
+
+# Configure the worker API key (never commit dispatch.yaml)
+cp dispatch.vardo.example.yaml dispatch.yaml
+chmod 640 dispatch.yaml
+# edit dispatch.yaml -> ANTHROPIC_AUTH_TOKEN: "<your DeepSeek key>"
+# default endpoint: https://api.deepseek.com/anthropic · model: deepseek-chat
+```
+
+The API key lives only in local `dispatch.yaml` (gitignored). The repository contains a placeholder example in `dispatch.vardo.example.yaml`.
+
+## Usage
+
+```bash
+vardo                         # open the VARDO expedition console
+vardo demo                    # one command: local web demo + engine + dispatcher + result
+vardo go <origin> "<goal>"    # one command: start engine, create project, wait for result
+```
+
+Backend / advanced commands (same engine):
+
+```bash
+vardo serve                   # Cairn API server on 127.0.0.1:8000 (sandboxed)
+vardo dispatch                # dispatcher using /opt/Cairn/dispatch.yaml
+vardo test                    # run the Cairn engine test suite (98 tests)
+vardo shell [command...]      # shell/command inside the sandbox
+vardo run --help              # cairn CLI directly inside sandbox
+```
+
+### One-command demo
+
+```bash
+vardo demo
+```
+
+Starts the built-in local web app at `http://127.0.0.1:8099/`, the Cairn server, creates a project with the flag-capture objective, runs the dispatcher, waits for completion, prints the resulting facts, and cleans up all processes and mounts.
+
+### One-command target
+
+```bash
+vardo go http://127.0.0.1:3000/ "Find the admin panel and record the exact URL path as a Complete fact."
+```
+
+---
+
+## Original UI details
+
+- **Angular panels** use double-line borders (`╔═ ✦ TITLE ═╗`) with notched titles.
+- **Palette**: indigo `#8787ff`, ember `#ffaf5f`, jade `#87d787`, sand `#ffd787`, crimson `#ff5f87`, lavender `#d7afff`, slate grey — a night-expedition look, distinct from other consoles.
+- **Progress rail** tracks the five expedition phases.
+- **Live screen** polls the real Cairn API (`/projects/<id>`) inside the sandbox while the run is active, so the route map and fact stream update from actual facts/intents, not mocked text.
+- **Non-TTY fallback**: piped/non-interactive runs print a plain trace and the final result dashboard; colors are disabled automatically when `NO_COLOR` is set or stdout is not a TTY.
+- Width: auto 78 columns; override with `VARDO_WIDTH` (56..96).
+
+---
+
+## Sandbox & safety
+
+`bin/vardo` runs all engine work in an isolated local sandbox:
+
+1. **bwrap preferred**: `--ro-bind / /`, writable project, private `/tmp`, `/proc`, `/dev`, separate pid/ipc/uts namespaces, `--die-with-parent`.
+   Bubblewrap is self-tested first. This Android 4.14 chroot kernel rejects bwrap mount-propagation/pivot_root, so the launcher automatically uses step 2 instead.
+2. **chroot fallback**: read-only bind mounts for `/usr`, `/etc`, `/var`, `/sys`, uv Python runtime, `/proc`, `/dev`, private tmpfs `/tmp`; `/opt/Cairn` writable; runs as unprivileged uid 1000 with Android socket groups (3003/3004); mounts are unmounted on exit/interrupt (no leftovers).
+
+No background process is left running after `vardo demo` / `vardo go` finishes. Network namespace isolation is intentionally not applied — the engine needs its API endpoint and the authorized target.
+
+---
+
+## Tests
+
+```bash
+vardo test
+# or inside the host env:
+uv run --project cairn --group dev pytest
+```
+
+The engine test suite passes **98 tests** in the sandbox. A real end-to-end demo run completed with fact:
+`FLAG{local_cairn_demo_2026}` retrieved via `/admin/flag.txt` from the local web app.
+
+---
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `panel.py` | VARDO expedition console UI (original, wraps the engine) |
+| `one-shot.py` | Sandbox-side supervisor for `vardo demo` / `vardo go` (server + project + dispatcher + result JSON) |
+| `bin/vardo` | Launcher / sandbox wrapper (also provides `serve`, `dispatch`, `test`, `shell`, `run`) |
+| `bin/install.sh` | Installs `/usr/local/bin/vardo` and `/usr/local/bin/cairn` symlinks |
+| `brand.conf` | `APP_NAME=VARDO` (single-line rename point) |
+| `dispatch.vardo.example.yaml` | Local worker config template (DeepSeek Anthropic endpoint, placeholder key) |
+| `cairn/` | Upstream Cairn engine source (unmodified) |
+| `container/` | Upstream worker container files |
+| `LICENSE` | GNU AGPL v3 (upstream Cairn license, preserved) |
+
+## Credits & license
+
+VARDO is built on **Cairn** — *More Than Just AI Penetration Testing — Towards General State-Space Search* by oritera / ChainReactors:
+https://github.com/oritera/Cairn
+
+The upstream engine is licensed under **GNU AGPLv3** for personal and educational use; see `LICENSE`. Commercial use of the upstream project requires contacting its authors. VARDO keeps the upstream license and attribution; the console and sandbox wrapper additions are provided under the same repository license.
+
+**Use only on systems you own or have explicit written permission to test.**
+
+---
+
+# Upstream Cairn README
+
 <div align="center">
 
 <img src="./README/banner.png" alt="Cairn Banner"/>

@@ -4,3 +4,8 @@ __pycache__/
 .playwright-cli/
 datas/
 dispatch.yaml
+.sandbox-root/
+home/
+work/
+__pycache__/
+*.pyc

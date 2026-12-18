@@ -1,0 +1,38 @@
+# VARDO / Cairn local-mode dispatcher example — copy to dispatch.yaml and add your key.
+# DeepSeek API key is read from /opt/revenant/.env and stored here; do not commit.
+server: "http://127.0.0.1:8000"
+
+runtime:
+  execution: local
+  worker_healthcheck: disabled
+  max_workers: 2
+  max_running_projects: 1
+  max_project_workers: 1
+  interval: 3
+  healthcheck_timeout: 20
+  prompt_group: "default"
+
+tasks:
+  bootstrap:
+    timeout: 300
+    conclude_timeout: 90
+  reason:
+    timeout: 180
+  explore:
+    timeout: 600
+    conclude_timeout: 120
+
+local:
+  workspace_root: "/opt/Cairn/work"
+  completed_action: keep
+
+workers:
+  - name: "local-claude-deepseek"
+    type: "claudecode"
+    task_types: [bootstrap, reason, explore]
+    max_running: 1
+    priority: 0
+    env:
+      ANTHROPIC_MODEL: "deepseek-chat"
+      ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic"
+      ANTHROPIC_AUTH_TOKEN: "<YOUR_DEEPSEEK_API_KEY>"

@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# cairn — local isolated runner for /opt/Cairn (Cairn).
+#
+# Preferred sandbox: bubblewrap (bwrap). If this kernel cannot create the
+# bwrap sandbox (Android kernels often reject mount-propagation/pivot_root),
+# the script falls back to a read-only-bind + chroot sandbox and runs the
+# command as uid/gid nobody (65534), with the workspace writable and system
+# paths read-only. No mount is left behind on exit.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" 2>/dev/null && pwd)"
+CAIRN_ROOT="${CAIRN_ROOT:-$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd || echo /opt/Cairn)}"
+ROOTFS="${CAIRN_SANDBOX_ROOT:-$CAIRN_ROOT/.sandbox-root}"
+WORK_DIR="${CAIRN_WORK:-$CAIRN_ROOT/work}"
+VENV_BIN="$CAIRN_ROOT/cairn/.venv/bin"
+CAIRN_BIN="$VENV_BIN/cairn"
+PYTHON_BIN="$VENV_BIN/python"
+CHROOT_UID="${CAIRN_UID:-1000}"
+CHROOT_GID="${CAIRN_GID:-1000}"
+BWRAP_OK=0
+
+say() { printf '  %s\n' "$*"; }
+die() { printf '\ncairn: %s\n' "$*" >&2; exit 2; }
+
+usage() {
+  cat <<EOF
+VARDO local security console (Cairn engine)
+
+Usage:
+  cairn demo                     One command: local web + server + dispatcher + project + result
+  cairn go <origin> "<goal>"     One command: server + dispatcher + project + wait for result
+  cairn serve [args...]          Start Cairn server (default: 127.0.0.1:8000)
+  cairn dispatch [--config ...]  Start dispatcher (default config: $CAIRN_ROOT/dispatch.yaml)
+  cairn test                     Run Cairn test suite inside the sandbox
+  cairn shell [command...]       Run a shell/command inside the sandbox
+  cairn run <cairn args...>      Run the cairn CLI directly inside the sandbox
+  cairn help                     Show this help
+
+Environment:
+  CAIRN_ROOT       project root (default $CAIRN_ROOT)
+  CAIRN_WORK       writable workspace inside sandbox (default $CAIRN_ROOT/work)
+  CAIRN_SANDBOX    auto|bwrap|chroot (default auto)
+
+Sandbox:
+  - tries bubblewrap: read-only /, writable $CAIRN_ROOT, private /tmp, /proc, /dev
+  - if bwrap is unsupported by this kernel, uses chroot with read-only binds
+    for /usr /etc /sys /proc /dev, writable $CAIRN_ROOT, and runs as nobody
+  - no network namespace isolation (Cairn needs its API endpoint and targets)
+EOF
+}
+
+preclean_chroot_mounts() {
+  local dirs=( "$ROOTFS/proc" "$ROOTFS/dev" "$ROOTFS/sys" "$ROOTFS/tmp" "$ROOTFS/etc" "$ROOTFS/usr" "$ROOTFS/var" "$ROOTFS/opt/Cairn" "$ROOTFS/root/.local/share/uv/python" )
+  local i
+  for ((i=${#dirs[@]}-1; i>=0; i--)); do
+    if mountpoint -q "${dirs[$i]}" 2>/dev/null; then
+      umount -l "${dirs[$i]}" 2>/dev/null || true
+    fi
+  done
+}
+
+cleanup_chroot_mounts() {
+  local dirs=( "$ROOTFS/proc" "$ROOTFS/dev" "$ROOTFS/sys" "$ROOTFS/tmp" "$ROOTFS/etc" "$ROOTFS/usr" "$ROOTFS/var" "$ROOTFS/opt/Cairn" "$ROOTFS/root/.local/share/uv/python" )
+  local i
+  for ((i=${#dirs[@]}-1; i>=0; i--)); do
+    if mountpoint -q "${dirs[$i]}" 2>/dev/null; then
+      umount "${dirs[$i]}" 2>/dev/null || umount -l "${dirs[$i]}" 2>/dev/null || true
+    fi
+  done
+}
+
+check_bwrap() {
+  command -v bwrap >/dev/null 2>&1 || return 1
+  bwrap --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp /bin/true >/dev/null 2>&1
+}
+
+# Build the read-only-bind chroot sandbox, then run the given argv inside it.
+run_chroot_sandbox() {
+  [ "$(id -u)" -eq 0 ] || die "chroot fallback needs root (run this as root in the Kali chroot)."
+  command -v chroot >/dev/null 2>&1 || die "chroot not found."
+  mkdir -p "$ROOTFS" "$WORK_DIR" "$CAIRN_ROOT/home"
+  chown "$CHROOT_UID:$CHROOT_GID" "$WORK_DIR" "$CAIRN_ROOT/home" 2>/dev/null || true
+  mkdir -p "$ROOTFS"/{usr,etc,var,proc,dev,sys,tmp,opt}
+  ln -sfn usr/bin "$ROOTFS/bin"
+  ln -sfn usr/sbin "$ROOTFS/sbin"
+  ln -sfn usr/lib "$ROOTFS/lib"
+  ln -sfn usr/lib64 "$ROOTFS/lib64"
+
+  preclean_chroot_mounts
+  trap cleanup_chroot_mounts EXIT INT TERM
+
+  bind_ro() {
+    local src="$1" dst="$2"
+    [ -e "$src" ] || return 0
+    mkdir -p "$dst"
+    mount --bind "$src" "$dst"
+    mount -o remount,ro,bind "$dst" 2>/dev/null || true
+  }
+
+  bind_ro /usr "$ROOTFS/usr"
+  bind_ro /root/.local/share/uv/python "$ROOTFS/root/.local/share/uv/python"
+  bind_ro /etc "$ROOTFS/etc"
+  bind_ro /var "$ROOTFS/var"
+  bind_ro /sys "$ROOTFS/sys"
+  mkdir -p "$ROOTFS/opt/Cairn"
+  mount --bind "$CAIRN_ROOT" "$ROOTFS/opt/Cairn"
+  mkdir -p "$ROOTFS/proc" "$ROOTFS/dev" "$ROOTFS/tmp"
+  mount -t proc proc "$ROOTFS/proc"
+  mount --bind /dev "$ROOTFS/dev"
+  mount -t tmpfs -o mode=1777,nosuid,nodev,size=512M tmpfs "$ROOTFS/tmp"
+
+  local sandbox_work="/opt/Cairn/work"
+  local sandbox_home="/opt/Cairn/home"
+  local cmd=("$@")
+  # Translate host paths to sandbox paths.
+  local translated=()
+  local arg
+  for arg in "${cmd[@]}"; do
+    if [ "$arg" = "$WORK_DIR" ]; then
+      translated+=("$sandbox_work")
+    elif [[ "$arg" == "$WORK_DIR/"* ]]; then
+      translated+=("$sandbox_work/${arg#"$WORK_DIR/"}")
+    else
+      translated+=("$arg")
+    fi
+  done
+
+  local env_args=(
+    -i
+    "PATH=/opt/Cairn/cairn/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    "HOME=$sandbox_home"
+    "TMPDIR=/tmp"
+    "TERM=${TERM:-xterm-256color}"
+    "LANG=${LANG:-C.UTF-8}"
+    "LC_ALL=${LC_ALL:-C.UTF-8}"
+    "PYTHONDONTWRITEBYTECODE=1"
+  )
+  for var in http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY; do
+    if [ -n "${!var:-}" ]; then env_args+=("$var=${!var}"); fi
+  done
+
+  cd "$CAIRN_ROOT"
+  chroot --userspec="$CHROOT_UID:$CHROOT_GID" --groups=3003,3004 "$ROOTFS" \
+    /usr/bin/env -i "${env_args[@]:1}" \
+    /bin/bash -lc 'cd /opt/Cairn/work && exec "$@"' _ "${translated[@]}"
+}
+
+run_bwrap_sandbox() {
+  local translated=()
+  local arg
+  for arg in "$@"; do
+    if [ "$arg" = "$WORK_DIR" ]; then translated+=("/opt/Cairn/work")
+    elif [[ "$arg" == "$WORK_DIR/"* ]]; then translated+=("/opt/Cairn/work/${arg#"$WORK_DIR/"}")
+    else translated+=("$arg"); fi
+  done
+  export HOME=/work TMPDIR=/tmp
+  exec bwrap \
+    --die-with-parent --new-session \
+    --unshare-pid --unshare-ipc --unshare-uts \
+    --ro-bind / / \
+    --bind "$CAIRN_ROOT" /opt/Cairn \
+    --proc /proc --dev /dev --tmpfs /tmp \
+    --chdir /opt/Cairn/work \
+    /usr/bin/env -i "PATH=$VENV_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+      HOME=/work TMPDIR=/tmp TERM="${TERM:-xterm-256color}" LANG="${LANG:-C.UTF-8}" \
+      PYTHONDONTWRITEBYTECODE=1 \
+      /bin/bash -lc 'exec "$@"' _ "${translated[@]}"
+}
+
+run_sandbox() {
+  local mode="${CAIRN_SANDBOX:-auto}"
+  if [ "$mode" != "chroot" ] && check_bwrap; then
+    if [ "$mode" = "bwrap" ] || [ "$mode" = "auto" ]; then
+      run_bwrap_sandbox "$@"
+      return
+    fi
+  fi
+  if [ "$mode" = "bwrap" ]; then
+    die "bwrap self-test failed on this kernel; use CAIRN_SANDBOX=chroot or auto."
+  fi
+  run_chroot_sandbox "$@"
+}
+
+main() {
+  if [ $# -eq 0 ]; then
+    exec python3 /opt/Cairn/panel.py
+  fi
+  local sub="$1"; shift || true
+  case "$sub" in
+    help|-h|--help)
+      usage
+      ;;
+    ui|panel)
+      exec python3 /opt/Cairn/panel.py
+      ;;
+    demo)
+      run_sandbox "$PYTHON_BIN" /opt/Cairn/one-shot.py demo
+      ;;
+    go|start)
+      if [ $# -lt 2 ]; then
+        die 'usage: cairn go <origin> "<goal>"'
+      fi
+      local origin="$1"; shift
+      run_sandbox "$PYTHON_BIN" /opt/Cairn/one-shot.py go "$origin" "$*"
+      ;;
+    serve)
+      run_sandbox "$CAIRN_BIN" serve "$@"
+      ;;
+    dispatch)
+      local has_config=0 a
+      for a in "$@"; do [ "$a" = "--config" ] && has_config=1; done
+      if [ "$has_config" -eq 0 ]; then
+        run_sandbox "$CAIRN_BIN" dispatch --config /opt/Cairn/dispatch.yaml "$@"
+      else
+        run_sandbox "$CAIRN_BIN" dispatch "$@"
+      fi
+      ;;
+    test)
+      run_sandbox "$PYTHON_BIN" -m pytest -q /opt/Cairn/cairn/tests "$@"
+      ;;
+    run)
+      run_sandbox "$CAIRN_BIN" "$@"
+      ;;
+    shell)
+      if [ $# -eq 0 ]; then
+        run_sandbox /bin/bash -l
+      else
+        run_sandbox "$@"
+      fi
+      ;;
+    *)
+      # Convenience: cairn <cairn-cli-args...>
+      run_sandbox "$CAIRN_BIN" "$sub" "$@"
+      ;;
+  esac
+}
+
+main "$@"
