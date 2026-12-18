@@ -1,0 +1,20 @@
+VARDO
+=====
+
+VARDO is a modified distribution based on Cairn:
+  https://github.com/oritera/Cairn
+
+Upstream Cairn is Copyright (c) its authors and is licensed under the
+GNU Affero General Public License, version 3 (see LICENSE).
+
+Modifications in this repository:
+  - Added VARDO expedition console UI (panel.py)
+  - Added sandboxed one-shot runner and launcher (one-shot.py, bin/vardo, bin/install.sh)
+  - Added brand configuration (brand.conf) and local dispatcher example
+    (dispatch.vardo.example.yaml; contains a placeholder key only)
+  - Updated README.md and .gitignore for VARDO documentation
+  - Modification date: 2026-12-18
+
+The upstream Cairn engine source under cairn/ and container/ is unmodified.
+All modifications are distributed under the same GNU AGPLv3 license as the
+upstream project. No warranty; authorised testing only.
