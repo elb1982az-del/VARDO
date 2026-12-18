@@ -148,6 +148,10 @@ SAMPLE_GOALS = [
      "Discover exposed configuration or backup files (for example .env, config.json, backups) and record each exposed URL and response status."),
     ("tech stack", "Tech stack",
      "Enumerate the web server, framework and client technology stack; record the evidence with HTTP headers and version strings."),
+    ("API inventory", "API inventory",
+     "Inspect the web application's API surface: discover endpoints, HTTP methods, authentication requirements and response codes; record each endpoint as a fact with the required headers or tokens."),
+    ("open redirect / SSRF", "Open redirect / SSRF",
+     "Test URL, path and redirect parameters for open redirects or server-side request forgery; record the exact request, parameter and response proof for any confirmed issue."),
 ]
 
 
@@ -186,17 +190,26 @@ def choose_goal():
     print(rail(2))
     print()
     lines = []
+    custom_no = len(SAMPLE_GOALS) + 1
+    preview_no = len(SAMPLE_GOALS) + 2
+    back_no = len(SAMPLE_GOALS) + 3
     for idx, (_key, label, _goal) in enumerate(SAMPLE_GOALS, 1):
-        lines.append(f"{cc('ember', f'0{idx}')}  {cc('bold', label.ljust(15))} {cc('slate', 'sample objective')}")
-    lines.append(f"{cc('ember', '07')}  {cc('bold', 'Custom'.ljust(15))} {cc('slate', 'write your own objective')}")
-    lines.append(f"{cc('slate', '08')}  {cc('slate', 'Preview all sample objectives')}")
-    lines.append(f"{cc('slate', '09')}  {cc('slate', 'Back')}")
+        lines.append(f"{cc('ember', f'{idx:02d}')}  {cc('bold', label.ljust(15))} {cc('slate', 'sample objective')}")
+    lines.append(f"{cc('ember', f'{custom_no:02d}')}  {cc('bold', 'Custom'.ljust(15))} {cc('slate', 'write your own objective')}")
+    lines.append(f"{cc('slate', f'{preview_no:02d}')}  {cc('slate', 'Preview all sample objectives')}")
+    lines.append(f"{cc('slate', f'{back_no:02d}')}  {cc('slate', 'Back')}")
     print(panel("OBJECTIVE", lines, "lavender", "◈"))
     print()
+    custom_no = len(SAMPLE_GOALS) + 1
+    preview_no = len(SAMPLE_GOALS) + 2
+    back_no = len(SAMPLE_GOALS) + 3
+    back_choices = {str(back_no), f"0{back_no}", "b", "back"}
+    preview_choices = {str(preview_no), f"0{preview_no}"}
+    custom_choices = {str(custom_no), f"0{custom_no}"}
     choice = ask("Select objective", "1")
-    if choice is None or choice in ("9", "09", "b", "back"):
+    if choice is None or choice in back_choices:
         return None
-    if choice in ("8", "08"):
+    if choice in preview_choices:
         clear()
         brand_header("sample objectives")
         print()
@@ -206,11 +219,11 @@ def choose_goal():
                 print(f"      {cc('slate', line)}")
             print()
         choice = ask("Select objective", "1")
-        if choice is None or choice in ("9", "09", "b", "back"):
+        if choice is None or choice in back_choices:
             return None
     if choice and choice.isdigit() and 1 <= int(choice) <= len(SAMPLE_GOALS):
         return SAMPLE_GOALS[int(choice) - 1][2]
-    if choice in ("7", "07"):
+    if choice in custom_choices:
         goal = ask("Your objective")
         if not goal:
             print(f"  {cc('crimson', '✖')} Objective cannot be empty")

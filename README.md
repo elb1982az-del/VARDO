@@ -24,13 +24,15 @@ VARDO wraps the original **Cairn** fact-graph engine (server + dispatcher + work
 - **Expedition console UI** — angular double-line panels, ember / indigo / jade / lavender palette, progress rail:
   `◉ SCOPE ━━ ◉ OBJECTIVE ━━ ◉ APPROVAL ━━ ◉ RUN ━━ ◉ DISCOVERY`
 - **Step-by-step approval** — target → objective → launch checklist → `Arm VARDO? [y/N]`. Nothing runs, no request is sent, and no engine starts before you approve. Denial sends nothing.
-- **6 sample objectives** plus custom objective and preview:
+- **8 sample objectives** plus custom objective and preview:
   1. **Flag capture** — find a hosted flag and record the exact `FLAG{...}` value
   2. **Surface map** — map pages, forms and hidden endpoints with URL + HTTP status
   3. **Admin panel** — identify the admin URL path and required HTTP method
   4. **Weak login** — test login for weak/default credentials and record valid accounts
   5. **Exposed files** — find exposed config/backup files with URLs + status
   6. **Tech stack** — enumerate server/framework/client tech with header evidence
+  7. **API inventory** — discover API endpoints, methods, auth requirements and response codes
+  8. **Open redirect / SSRF** — test URL/path/redirect parameters and record reproducible proof
 - **Live expedition view** — telemetry strip, animated spinner, **Route Map** (`origin ━━▶ fact ━━▶ goal`), active-intent indicator, **Fact Stream** of newest facts from the real engine API.
 - **Result dashboard** — `GOAL REACHED` verdict, color-coded fact graph, highlighted `FLAG{...}`, saved to `/opt/Cairn/work/last-result.json` for **Last Discovery**.
 - **System view** — engine, worker, sandbox, key/config status and saved result location.
